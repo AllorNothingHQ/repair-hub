@@ -10,7 +10,7 @@ Handy bits:
 - **Free guide search** through iFixit's open guides.
 - **Shop tools** for customers, work orders and invoices, with scheduled backups built in.
 
-Image: [allornothing/repair-hub](https://hub.docker.com/r/allornothing/repair-hub) · Source: [aon082910/repair-hub](https://github.com/aon082910/repair-hub)
+Image: [allornothing/repair-hub](https://hub.docker.com/r/allornothing/repair-hub) · Source: [AllorNothingHQ/repair-hub](https://github.com/AllorNothingHQ/repair-hub)
 
 ## Install
 
@@ -61,4 +61,4 @@ Back up `/config` first: an older version cannot read the database after the upd
 
 ## Help
 
-[Open an issue](https://github.com/aon082910/repair-hub/issues).
+[Open an issue](https://github.com/AllorNothingHQ/repair-hub/issues).
