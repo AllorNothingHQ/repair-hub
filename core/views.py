@@ -85,7 +85,11 @@ def toggle_favorite(request):
         )
         if not created:
             favorite.delete()
-    next_url = request.POST.get("next") or reverse("dashboard")
+    next_url = request.POST.get("next")
+    if not url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        next_url = reverse("dashboard")
     return redirect(next_url)
 
 

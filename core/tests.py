@@ -76,6 +76,18 @@ class FavoriteTests(TestCase):
             Favorite.objects.filter(user=self.staff, content_type=ct, object_id=self.vehicle.pk).exists()
         )
 
+    def test_toggle_only_returns_to_this_site(self):
+        ct = ContentType.objects.get_for_model(Vehicle)
+        data = {"content_type_id": ct.pk, "object_id": self.vehicle.pk}
+        url = reverse("toggle_favorite")
+        for bad in ("https://evil.example/", "//evil.example/", "/\\evil.example/", "javascript:alert(1)", ""):
+            self.assertRedirects(
+                self.client.post(url, {**data, "next": bad}), reverse("dashboard"), fetch_redirect_response=False
+            )
+        self.assertRedirects(
+            self.client.post(url, {**data, "next": "/vehicles/1/"}), "/vehicles/1/", fetch_redirect_response=False
+        )
+
     def test_favorites_list_shows_favorited_vehicle(self):
         ct = ContentType.objects.get_for_model(Vehicle)
         Favorite.objects.create(user=self.staff, content_type=ct, object_id=self.vehicle.pk)
