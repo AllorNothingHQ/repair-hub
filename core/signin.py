@@ -1,4 +1,4 @@
-"""Sign-in on the AoN Sign-In Spec 2.1.0, through the vendored `core/aon_signin` module. Rule IDs such as
+"""Sign-in on the AoN Sign-In Spec 2.2.0, through the vendored `core/aon_signin` module. Rule IDs such as
 S-SETUP-1 point at that spec.
 
 What Django still does: accounts (`auth.User`), the sign-in form, sessions (core/sessions.py stores only a hash of
@@ -15,6 +15,7 @@ import datetime
 import hmac
 import logging
 import os
+from contextlib import contextmanager
 from functools import lru_cache
 
 from django.conf import settings
@@ -63,6 +64,17 @@ def is_local(request):
 def login_key(request, username):
     """The limiter key. The name is cleaned the way the sign-in form does it, so one account has one key."""
     return limit_key(client_ip(request), UsernameField().to_python(username or "")[:150])
+
+
+@contextmanager
+def given_back_on_error(attempt):
+    """For the check of a password or code. An exception in it is no answer about them, so the counted try is taken
+    back (S-RATE-5)."""
+    try:
+        yield
+    except Exception:
+        attempt.give_back()
+        raise
 
 
 # ---- the first account (S-ACCT-1, S-SETUP-1) -------------------------------------------------------------------
@@ -151,7 +163,8 @@ def claim(request, code, password, repeat):
     account = first_account()
     client = client_ip(request)
     key = login_key(request, account.username if account else "")
-    if LIMITER.blocked(key):
+    attempt = LIMITER.attempt(key)
+    if attempt is None:
         log.warning("First login refused: client=%s reason=too many failures", client)
         return 429, TOO_MANY
 
@@ -171,13 +184,13 @@ def claim(request, code, password, repeat):
             raise ClaimError("The password is already set. Sign in instead.")
 
     try:
-        claimed = SETUP.use(code, save)
+        with given_back_on_error(attempt):
+            claimed = SETUP.use(code, save)
     except SetupBusyError:
         return 409, "Another first login is running. Try again in a moment."
     except ClaimError as exc:
         return 400, str(exc)
     if not claimed:
-        LIMITER.fail(key)
         log.warning("First login failed: client=%s reason=wrong setup code", client)
         return 400, "That setup code is not right. Look in the container's log for the newest one."
     LIMITER.success(key)
@@ -231,17 +244,20 @@ def confirm_owner(request, code, allow_backup):
     user, client = request.user, client_ip(request)
     key = login_key(request, user.username)
     credential = user.two_factor
-    if LIMITER.blocked(key) or credential.is_locked:
+    attempt = None if credential.is_locked else LIMITER.attempt(key)
+    if attempt is None:
         return TOO_MANY
-    if not user.check_password(request.POST.get("password", "")):
+    with given_back_on_error(attempt):
+        right = user.check_password(request.POST.get("password", ""))
+        used = credential.use_code(code, allow_backup=allow_backup) if right else None
+    if not right:
         reason, error = "wrong password", "That password is not right."
-    elif not credential.use_code(code, allow_backup=allow_backup):
+    elif not used:
         reason, error = "wrong code", "That code is not right, or it was already used. Wait for the next one."
     else:
         LIMITER.success(key)
         credential.clear_failures()
         return None
-    LIMITER.fail(key)
     credential.count_failure()
     log.warning("Second step change refused: user=%r client=%s reason=%s", user.username, client, reason)
     return error

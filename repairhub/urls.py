@@ -4,7 +4,7 @@ from django.contrib.auth.views import redirect_to_login
 from django.urls import include, path, re_path
 
 from core.media import serve_media
-from core.views import TwoFactorLoginView, first_login, two_factor_verify
+from core.views import TwoFactorLoginView, first_login, limited_password_change, two_factor_verify
 
 
 def _admin_login(request, extra_context=None):
@@ -13,6 +13,7 @@ def _admin_login(request, extra_context=None):
 
 
 admin.site.login = _admin_login
+admin.site.password_change = limited_password_change(admin.site.password_change)
 
 urlpatterns = [
     path("admin/", admin.site.urls),

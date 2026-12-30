@@ -33,6 +33,7 @@ from .aon_signin import (
 from .backup import BACKUP_APPS
 from .decorators import staff_required
 from .models import Favorite, TwoFactorCredential
+from .signin import given_back_on_error
 
 STEP_COOKIE = "repairhub_step"  # the pending second step (S-2FA-5)
 
@@ -141,7 +142,7 @@ def _step_cookie(request, response, token, max_age):
 
 
 class TwoFactorLoginView(LoginView):
-    """Django's LoginView with the attempt limit of the AoN Sign-In Spec (S-RATE-1, S-RATE-4). A user with 2FA
+    """Django's LoginView with the attempt limit of the AoN Sign-In Spec (S-RATE-1, S-RATE-4, S-RATE-5). A user with 2FA
     enabled gets sent to a code-verification step instead of being logged in immediately."""
 
     template_name = "registration/login.html"
@@ -156,11 +157,15 @@ class TwoFactorLoginView(LoginView):
         signin.ensure_setup()
         self.typed_name = request.POST.get("username", "")
         self.limit_key = signin.login_key(request, self.typed_name)
-        if signin.LIMITER.blocked(self.limit_key):
+        self.attempt = signin.LIMITER.attempt(self.limit_key)  # counted before the slow check
+        if self.attempt is None:
             self._log_failure("too many failures")
             form = self.get_form_class()(request)  # empty, so the password is not checked
             return self.render_to_response(self.get_context_data(form=form, error=signin.TOO_MANY), status=429)
-        return super().post(request, *args, **kwargs)
+        with given_back_on_error(self.attempt):
+            form = self.get_form()
+            valid = form.is_valid()
+        return self.form_valid(form) if valid else self.form_invalid(form)
 
     def get_context_data(self, **kwargs):
         return super().get_context_data(needs_setup=signin.needs_setup(), **kwargs)
@@ -170,31 +175,54 @@ class TwoFactorLoginView(LoginView):
                            self.typed_name[:150], signin.client_ip(self.request), reason)
 
     def form_invalid(self, form):
-        signin.LIMITER.fail(self.limit_key)
         self._log_failure("wrong username or password")
         return self.render_to_response(self.get_context_data(form=form, error="Invalid username or password."))
 
     def form_valid(self, form):
         user = form.get_user()
-        credential = getattr(user, "two_factor", None)
+        with given_back_on_error(self.attempt):
+            credential = getattr(user, "two_factor", None)
         if not (credential and credential.enabled):
             signin.LIMITER.success(self.limit_key)
             signin.log.info("Sign-in: user=%r client=%s", user.username, signin.client_ip(self.request))
             return super().form_valid(form)
 
-        # The right password counts as one try until the right code comes (S-2FA-5). Without that, someone who
+        # The right password stays counted as one try until the right code comes (S-2FA-5). Without that, someone who
         # knows the password could start over after every few codes and guess forever.
-        signin.LIMITER.fail(self.limit_key)
-        if not credential.is_locked:
-            credential.count_failure()
         try:
-            token = signin.STEPS.begin(signin.step_owner(user))
+            with given_back_on_error(self.attempt):
+                token = signin.STEPS.begin(signin.step_owner(user))
+                if not credential.is_locked:
+                    credential.count_failure()
         except PendingFullError:
             return self.render_to_response(self.get_context_data(form=form, error=signin.TOO_MANY), status=429)
         url = reverse("two_factor_verify")
         if self.get_redirect_url():
             url += "?" + urlencode({"next": self.get_redirect_url()})
         return _step_cookie(self.request, redirect(url), token, SECOND_STEP_TTL)
+
+
+def limited_password_change(change):
+    """Django admin's "change password" page with the limit of the sign-in: a wrong current password counts as a try
+    (S-RATE-1, S-RATE-5). Any other answer gives the try back."""
+
+    def view(request, extra_context=None):
+        if request.method != "POST":
+            return change(request, extra_context)
+        attempt = signin.LIMITER.attempt(signin.login_key(request, request.user.get_username()))
+        if attempt is None:
+            return HttpResponse(signin.TOO_MANY, status=429, content_type="text/plain; charset=utf-8")
+        with given_back_on_error(attempt):
+            response = change(request, extra_context)
+        form = (getattr(response, "context_data", None) or {}).get("form")
+        if form is not None and "old_password" in form.errors:
+            signin.log.warning("Password change refused: user=%r client=%s reason=wrong current password",
+                               request.user.get_username(), signin.client_ip(request))
+        else:
+            attempt.give_back()
+        return response
+
+    return view
 
 
 @never_cache
@@ -240,10 +268,13 @@ def two_factor_verify(request):
     key = signin.login_key(request, user.username)
     if credential.is_locked:
         return back_to_login("Too many wrong codes. This account is locked for 15 minutes.")
-    if signin.LIMITER.blocked(key):
+    if request.method != "POST" and signin.LIMITER.blocked(key):
         return back_to_login(signin.TOO_MANY)
     status, error = 200, None
     if request.method == "POST":
+        attempt = signin.LIMITER.attempt(key)
+        if attempt is None:
+            return back_to_login(signin.TOO_MANY)
         used = None
 
         def check(_owner):
@@ -252,7 +283,8 @@ def two_factor_verify(request):
             return used is not None
 
         try:
-            _, ok = signin.STEPS.check(token, check)
+            with given_back_on_error(attempt):  # also for a busy step and one that has ended
+                _, ok = signin.STEPS.check(token, check)
         except StepEndedError:
             return back_to_login()
         except StepBusyError:
@@ -271,7 +303,6 @@ def two_factor_verify(request):
                 if not credential.backup_codes_left:  # turned on before there were backup codes, or all are used
                     next_url = reverse("two_factor_backup_codes")
                 return _step_cookie(request, redirect(next_url), "", 0)
-            signin.LIMITER.fail(key)
             credential.count_failure()
             signin.log.warning("Second step failed: user=%r client=%s reason=wrong code", user.username, client)
             error = "Invalid code."

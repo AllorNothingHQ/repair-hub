@@ -1,4 +1,4 @@
-"""Sign-in on the AoN Sign-In Spec 2.1.0: password limit, first login, second step, sessions, and the upgrade of a
+"""Sign-in on the AoN Sign-In Spec 2.2.0: password limit, first login, second step, sessions, and the upgrade of a
 database from 1.3.0. The module's own cases are in core/aon_signin/test_*.py (pytest)."""
 import datetime
 import json
