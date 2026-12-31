@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.models import TwoFactorCredential
-from shop.models import Customer, Inspection, InspectionItem, WorkOrder
+from shop.models import Customer, Inspection, InspectionItem, Technician, WorkOrder
 from vehicles.models import Make, Vehicle, VehicleModel
 
 User = get_user_model()
@@ -42,6 +42,15 @@ class MediaServingTests(TestCase):
         resp = self.client.get("/media/guide_images/a.png")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp["X-Content-Type-Options"], "nosniff")
+
+    def test_media_is_for_staff_and_technicians_not_customers(self):
+        customer = User.objects.create_user("cust", password="pw")
+        Customer.objects.create(name="Test Customer", user=customer)
+        technician = User.objects.create_user("tech", password="pw")
+        Technician.objects.create(user=technician, name="Tech")
+        for user, status in ((customer, 403), (User.objects.create_user("nobody", password="pw"), 403), (technician, 200)):
+            self.client.force_login(user)
+            self.assertEqual(self.client.get("/media/guide_images/a.png").status_code, status, user)
 
     def test_non_image_downloads_instead_of_rendering_and_paths_cannot_escape(self):
         self.client.login(username="staff", password="pw")
