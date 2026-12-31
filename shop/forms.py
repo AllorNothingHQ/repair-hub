@@ -65,6 +65,16 @@ class EstimatePartLineForm(PartLineForm):
         model = EstimatePartLine
 
 
+class EditPartLineForm(PartLineForm):
+    """Changes a part line on a work order. Which stocked part it came from stays the same."""
+
+    def clean(self):
+        # An old line can still have a fraction; its other fields must stay editable.
+        if self.instance.inventory_part_id and "quantity" in self.changed_data:
+            check_stock_quantity(self)
+        return super().clean()
+
+
 class NewPartLineForm(PartLineForm):
     """Adds a part to a work order, typed by hand or taken from the inventory."""
 

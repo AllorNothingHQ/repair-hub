@@ -297,6 +297,11 @@ class Estimate(models.Model):
         return reverse("shop:estimate_portal", args=[self.access_token])
 
     @property
+    def lines_locked(self) -> bool:
+        """The customer approved these lines, so they are no longer edited or deleted."""
+        return self.status in ("approved", "converted")
+
+    @property
     def labor_total(self) -> Decimal:
         return sum((line.line_total for line in self.labor_lines.all()), Decimal("0.00"))
 

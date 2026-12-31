@@ -7,6 +7,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import F
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -37,7 +38,13 @@ from .models import (
     TimeEntry,
     WorkOrder,
 )
-from .forms import EstimateLaborLineForm, EstimatePartLineForm, LaborLineForm, NewPartLineForm
+from .forms import (
+    EditPartLineForm,
+    EstimateLaborLineForm,
+    EstimatePartLineForm,
+    LaborLineForm,
+    NewPartLineForm,
+)
 from .ics import build_appointments_ics
 from .notifications import notify_appointment_created, notify_estimate_sent, notify_invoice_created
 from .utils import log_activity
@@ -282,11 +289,56 @@ def workorder_add_part(request, pk):
     if request.method == "POST":
         if _lines_locked(request, work_order):
             return redirect(work_order.get_absolute_url())
-        line = _add_line(request, NewPartLineForm(request.POST, instance=PartLine(work_order=work_order)))
-        if line and line.inventory_part_id:
-            InventoryPart.objects.filter(pk=line.inventory_part_id).update(
-                quantity_on_hand=F("quantity_on_hand") - int(line.quantity)
-            )
+        with transaction.atomic():
+            line = _add_line(request, NewPartLineForm(request.POST, instance=PartLine(work_order=work_order)))
+            if line:
+                _take_from_stock(line, int(line.quantity))
+    return redirect(work_order.get_absolute_url())
+
+
+def _take_from_stock(line, count):
+    """Takes whole parts from stock for a part line; a negative count puts them back."""
+    if count and getattr(line, "inventory_part_id", None):
+        InventoryPart.objects.filter(pk=line.inventory_part_id).update(quantity_on_hand=F("quantity_on_hand") - count)
+
+
+def _get_line(model_by_kind, kind, **lookup):
+    if kind not in model_by_kind:
+        raise Http404
+    return get_object_or_404(model_by_kind[kind], **lookup)
+
+
+@login_required
+def workorder_line_edit(request, pk, kind, line_pk):
+    work_order = get_object_or_404(WorkOrder, pk=pk)
+    if not _can_touch_work_order(request, work_order):
+        raise PermissionDenied
+    if _lines_locked(request, work_order):
+        return redirect(work_order.get_absolute_url())
+    with transaction.atomic():
+        line = _get_line({"labor": LaborLine, "part": PartLine}, kind, pk=line_pk, work_order=work_order)
+        taken = int(line.quantity) if kind == "part" else 0  # read before the form changes the line
+        form_class = {"labor": LaborLineForm, "part": EditPartLineForm}[kind]
+        form = form_class(request.POST or None, instance=line)
+        if request.method == "POST" and form.is_valid():
+            form.save()
+            if kind == "part":
+                _take_from_stock(line, int(line.quantity) - taken)
+            return redirect(work_order.get_absolute_url())
+    return render(request, "shop/line_form.html", {"form": form, "kind": kind, "parent": work_order})
+
+
+@login_required
+def workorder_line_delete(request, pk, kind, line_pk):
+    work_order = get_object_or_404(WorkOrder, pk=pk)
+    if not _can_touch_work_order(request, work_order):
+        raise PermissionDenied
+    if request.method == "POST" and not _lines_locked(request, work_order):
+        with transaction.atomic():
+            line = _get_line({"labor": LaborLine, "part": PartLine}, kind, pk=line_pk, work_order=work_order)
+            deleted, _ = type(line).objects.filter(pk=line.pk).delete()
+            if deleted and kind == "part":  # a second click at the same moment must not return it twice
+                _take_from_stock(line, -int(line.quantity))
     return redirect(work_order.get_absolute_url())
 
 
@@ -400,6 +452,36 @@ def estimate_add_part(request, pk):
     estimate = get_object_or_404(Estimate, pk=pk)
     if request.method == "POST":
         _add_line(request, EstimatePartLineForm(request.POST, instance=EstimatePartLine(estimate=estimate)))
+    return redirect(estimate.get_absolute_url())
+
+
+def _estimate_locked(request, estimate):
+    if estimate.lines_locked:
+        messages.error(request, "The customer approved this estimate, so its lines are locked.")
+    return estimate.lines_locked
+
+
+@staff_required
+def estimate_line_edit(request, pk, kind, line_pk):
+    estimate = get_object_or_404(Estimate, pk=pk)
+    if _estimate_locked(request, estimate):
+        return redirect(estimate.get_absolute_url())
+    line = _get_line({"labor": EstimateLaborLine, "part": EstimatePartLine}, kind, pk=line_pk, estimate=estimate)
+    form_class = {"labor": EstimateLaborLineForm, "part": EstimatePartLineForm}[kind]
+    form = form_class(request.POST or None, instance=line)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        return redirect(estimate.get_absolute_url())
+    return render(request, "shop/line_form.html", {"form": form, "kind": kind, "parent": estimate})
+
+
+@staff_required
+def estimate_line_delete(request, pk, kind, line_pk):
+    estimate = get_object_or_404(Estimate, pk=pk)
+    if request.method == "POST" and not _estimate_locked(request, estimate):
+        _get_line(
+            {"labor": EstimateLaborLine, "part": EstimatePartLine}, kind, pk=line_pk, estimate=estimate
+        ).delete()
     return redirect(estimate.get_absolute_url())
 
 

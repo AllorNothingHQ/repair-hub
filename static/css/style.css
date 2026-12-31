@@ -170,6 +170,7 @@ label { display: block; margin: 0.75rem 0 0.25rem; font-weight: 600; font-size: 
 .toolbar label, .side-actions label, .inline-form label, .line-form label { margin-top: 0; }
 .inline-form { display: flex; gap: 0.5rem; align-items: center; }
 .inline-form.wrap { flex-wrap: wrap; }
+.line-actions { justify-content: flex-end; }
 .line-form { display: flex; gap: 0.6rem; align-items: end; flex-wrap: wrap; margin-top: 1rem; }
 .line-form > div { min-width: 90px; }
 .quick-selector { display: flex; gap: 0.5rem; flex-wrap: wrap; }

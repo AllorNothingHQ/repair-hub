@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ kind }} line - Repair-Hub{% endblock %}
+{% block content %}
+<div class="card narrow">
+  <h2>Edit {{ kind|title }} Line</h2>
+  <p class="muted"><a href="{{ parent.get_absolute_url }}">{{ parent }}</a></p>
+  <form method="post">
+    {% csrf_token %}
+    {% for field in form %}
+    <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+    {{ field }}
+    {% for error in field.errors %}<p class="error">{{ error }}</p>{% endfor %}
+    {% endfor %}
+    <button class="btn" type="submit" style="margin-top:1.25rem;">Save Line</button>
+  </form>
+</div>
+{% endblock %}

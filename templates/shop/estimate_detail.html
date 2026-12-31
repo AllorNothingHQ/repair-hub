@@ -16,9 +16,16 @@
 <div class="card">
   {% if estimate.labor_lines.all %}
   <table>
-    <tr><th>Description</th><th>Hours</th><th class="num">Rate</th><th class="num">Total</th></tr>
+    <tr><th>Description</th><th>Hours</th><th class="num">Rate</th><th class="num">Total</th>{% if not estimate.lines_locked %}<th></th>{% endif %}</tr>
     {% for l in estimate.labor_lines.all %}
-    <tr><td>{{ l.description }}</td><td>{{ l.hours }}</td><td class="num">${{ l.rate }}</td><td class="num">${{ l.line_total|floatformat:2 }}</td></tr>
+    <tr><td>{{ l.description }}</td><td>{{ l.hours }}</td><td class="num">${{ l.rate }}</td><td class="num">${{ l.line_total|floatformat:2 }}</td>{% if not estimate.lines_locked %}
+      <td>
+        <form method="post" action="{% url 'shop:estimate_line_delete' estimate.pk 'labor' l.pk %}" class="inline-form line-actions" onsubmit="return confirm('Delete this labor line?');">
+          {% csrf_token %}
+          <a class="btn secondary small" href="{% url 'shop:estimate_line_edit' estimate.pk 'labor' l.pk %}">Edit</a>
+          <button class="btn secondary small" type="submit">Delete</button>
+        </form>
+      </td>{% endif %}</tr>
     {% endfor %}
   </table>
   {% endif %}
@@ -35,9 +42,16 @@
 <div class="card">
   {% if estimate.part_lines.all %}
   <table>
-    <tr><th>Part #</th><th>Description</th><th>Qty</th><th class="num">Unit Price</th><th class="num">Total</th></tr>
+    <tr><th>Part #</th><th>Description</th><th>Qty</th><th class="num">Unit Price</th><th class="num">Total</th>{% if not estimate.lines_locked %}<th></th>{% endif %}</tr>
     {% for p in estimate.part_lines.all %}
-    <tr><td>{{ p.part_number }}</td><td>{{ p.description }}</td><td>{{ p.quantity }}</td><td class="num">${{ p.unit_price }}</td><td class="num">${{ p.line_total|floatformat:2 }}</td></tr>
+    <tr><td>{{ p.part_number }}</td><td>{{ p.description }}</td><td>{{ p.quantity }}</td><td class="num">${{ p.unit_price }}</td><td class="num">${{ p.line_total|floatformat:2 }}</td>{% if not estimate.lines_locked %}
+      <td>
+        <form method="post" action="{% url 'shop:estimate_line_delete' estimate.pk 'part' p.pk %}" class="inline-form line-actions" onsubmit="return confirm('Delete this part line?');">
+          {% csrf_token %}
+          <a class="btn secondary small" href="{% url 'shop:estimate_line_edit' estimate.pk 'part' p.pk %}">Edit</a>
+          <button class="btn secondary small" type="submit">Delete</button>
+        </form>
+      </td>{% endif %}</tr>
     {% endfor %}
   </table>
   {% endif %}

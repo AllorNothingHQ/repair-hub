@@ -17,6 +17,12 @@ urlpatterns = [
     path("work-orders/<int:pk>/", views.workorder_detail, name="workorder_detail"),
     path("work-orders/<int:pk>/add-labor/", views.workorder_add_labor, name="workorder_add_labor"),
     path("work-orders/<int:pk>/add-part/", views.workorder_add_part, name="workorder_add_part"),
+    path(
+        "work-orders/<int:pk>/<str:kind>/<int:line_pk>/edit/", views.workorder_line_edit, name="workorder_line_edit"
+    ),
+    path(
+        "work-orders/<int:pk>/<str:kind>/<int:line_pk>/delete/", views.workorder_line_delete, name="workorder_line_delete"
+    ),
     path("work-orders/<int:pk>/update-status/", views.workorder_update_status, name="workorder_update_status"),
     path(
         "work-orders/<int:pk>/assign-technician/",
@@ -36,6 +42,12 @@ urlpatterns = [
     path("estimates/<int:pk>/", views.estimate_detail, name="estimate_detail"),
     path("estimates/<int:pk>/add-labor/", views.estimate_add_labor, name="estimate_add_labor"),
     path("estimates/<int:pk>/add-part/", views.estimate_add_part, name="estimate_add_part"),
+    path(
+        "estimates/<int:pk>/<str:kind>/<int:line_pk>/edit/", views.estimate_line_edit, name="estimate_line_edit"
+    ),
+    path(
+        "estimates/<int:pk>/<str:kind>/<int:line_pk>/delete/", views.estimate_line_delete, name="estimate_line_delete"
+    ),
     path("estimates/<int:pk>/send/", views.estimate_send, name="estimate_send"),
     path("estimates/<int:pk>/convert/", views.estimate_convert, name="estimate_convert"),
     path("estimates/portal/<uuid:token>/", views.estimate_portal, name="estimate_portal"),

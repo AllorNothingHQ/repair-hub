@@ -17,9 +17,16 @@
 <div class="card">
   {% if work_order.labor_lines.all %}
   <table>
-    <tr><th>Description</th><th>Hours</th><th class="num">Rate</th><th class="num">Total</th></tr>
+    <tr><th>Description</th><th>Hours</th><th class="num">Rate</th><th class="num">Total</th>{% if not work_order.is_invoiced %}<th></th>{% endif %}</tr>
     {% for l in work_order.labor_lines.all %}
-    <tr><td>{{ l.description }}</td><td>{{ l.hours }}</td><td class="num">${{ l.rate }}</td><td class="num">${{ l.line_total|floatformat:2 }}</td></tr>
+    <tr><td>{{ l.description }}</td><td>{{ l.hours }}</td><td class="num">${{ l.rate }}</td><td class="num">${{ l.line_total|floatformat:2 }}</td>{% if not work_order.is_invoiced %}
+      <td>
+        <form method="post" action="{% url 'shop:workorder_line_delete' work_order.pk 'labor' l.pk %}" class="inline-form line-actions" onsubmit="return confirm('Delete this labor line?');">
+          {% csrf_token %}
+          <a class="btn secondary small" href="{% url 'shop:workorder_line_edit' work_order.pk 'labor' l.pk %}">Edit</a>
+          <button class="btn secondary small" type="submit">Delete</button>
+        </form>
+      </td>{% endif %}</tr>
     {% endfor %}
   </table>
   {% endif %}
@@ -38,9 +45,16 @@
 <div class="card">
   {% if work_order.part_lines.all %}
   <table>
-    <tr><th>Part #</th><th>Description</th><th>Qty</th><th class="num">Unit Price</th><th class="num">Total</th></tr>
+    <tr><th>Part #</th><th>Description</th><th>Qty</th><th class="num">Unit Price</th><th class="num">Total</th>{% if not work_order.is_invoiced %}<th></th>{% endif %}</tr>
     {% for p in work_order.part_lines.all %}
-    <tr><td>{{ p.part_number }}</td><td>{{ p.description }}</td><td>{{ p.quantity }}</td><td class="num">${{ p.unit_price }}</td><td class="num">${{ p.line_total|floatformat:2 }}</td></tr>
+    <tr><td>{{ p.part_number }}</td><td>{{ p.description }}</td><td>{{ p.quantity }}</td><td class="num">${{ p.unit_price }}</td><td class="num">${{ p.line_total|floatformat:2 }}</td>{% if not work_order.is_invoiced %}
+      <td>
+        <form method="post" action="{% url 'shop:workorder_line_delete' work_order.pk 'part' p.pk %}" class="inline-form line-actions" onsubmit="return confirm('Delete this part line?');">
+          {% csrf_token %}
+          <a class="btn secondary small" href="{% url 'shop:workorder_line_edit' work_order.pk 'part' p.pk %}">Edit</a>
+          <button class="btn secondary small" type="submit">Delete</button>
+        </form>
+      </td>{% endif %}</tr>
     {% endfor %}
   </table>
   {% endif %}
