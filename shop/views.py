@@ -567,7 +567,7 @@ def appointment_calendar(request):
     day_buckets = []
     for day in days:
         day_buckets.append(
-            {"date": day, "appointments": [a for a in appointments if a.scheduled_at.date() == day]}
+            {"date": day, "appointments": [a for a in appointments if timezone.localtime(a.scheduled_at).date() == day]}
         )
 
     return render(
