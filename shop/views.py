@@ -7,6 +7,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import F
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -37,6 +38,13 @@ from .models import (
     TimeEntry,
     WorkOrder,
 )
+from .forms import (
+    EditPartLineForm,
+    EstimateLaborLineForm,
+    EstimatePartLineForm,
+    LaborLineForm,
+    NewPartLineForm,
+)
 from .ics import build_appointments_ics
 from .notifications import notify_appointment_created, notify_estimate_sent, notify_invoice_created
 from .utils import log_activity
@@ -47,6 +55,23 @@ def _can_touch_work_order(request, work_order):
         return True
     tech = getattr(request.user, "technician_profile", None)
     return tech is not None and work_order.assigned_technician_id == tech.pk
+
+
+def _lines_locked(request, work_order):
+    """The lines of an issued invoice do not change. To correct one, delete the invoice in the admin and issue it
+    again; that also deletes its recorded payments, so write them down first."""
+    if work_order.is_invoiced:
+        messages.error(request, "This work order has an invoice, so its lines are locked.")
+        return True
+    return False
+
+
+def _add_line(request, form):
+    """Saves a new line, or says what is wrong with it."""
+    if form.is_valid():
+        return form.save()
+    messages.error(request, f"The line was not added. {form.error_text()}")
+    return None
 
 
 @staff_required
@@ -176,7 +201,7 @@ def workorder_list(request):
         .exclude(status="converted")[:300]
     )
     work_orders = (
-        WorkOrder.objects.select_related("customer", "vehicle", "assigned_technician")
+        WorkOrder.objects.select_related("customer", "vehicle", "assigned_technician", "invoice")
         .prefetch_related("labor_lines", "part_lines")
         .exclude(status="closed")[:300]
     )
@@ -204,7 +229,7 @@ def workorder_list(request):
 @login_required
 def workorder_detail(request, pk):
     work_order = get_object_or_404(
-        WorkOrder.objects.select_related("customer", "vehicle", "assigned_technician").prefetch_related(
+        WorkOrder.objects.select_related("customer", "vehicle", "assigned_technician", "invoice").prefetch_related(
             "labor_lines", "part_lines", "repair_guides", "inspections", "time_entries"
         ),
         pk=pk,
@@ -251,12 +276,9 @@ def workorder_add_labor(request, pk):
     if not _can_touch_work_order(request, work_order):
         raise PermissionDenied
     if request.method == "POST":
-        LaborLine.objects.create(
-            work_order=work_order,
-            description=request.POST.get("description", "").strip(),
-            hours=request.POST.get("hours") or 0,
-            rate=request.POST.get("rate") or 0,
-        )
+        if _lines_locked(request, work_order):
+            return redirect(work_order.get_absolute_url())
+        _add_line(request, LaborLineForm(request.POST, instance=LaborLine(work_order=work_order)))
     return redirect(work_order.get_absolute_url())
 
 
@@ -266,30 +288,58 @@ def workorder_add_part(request, pk):
     if not _can_touch_work_order(request, work_order):
         raise PermissionDenied
     if request.method == "POST":
-        inventory_id = request.POST.get("inventory_part")
-        inventory_part = InventoryPart.objects.filter(pk=inventory_id).first() if inventory_id else None
-        quantity = request.POST.get("quantity") or 1
+        if _lines_locked(request, work_order):
+            return redirect(work_order.get_absolute_url())
+        with transaction.atomic():
+            line = _add_line(request, NewPartLineForm(request.POST, instance=PartLine(work_order=work_order)))
+            if line:
+                _take_from_stock(line, int(line.quantity))
+    return redirect(work_order.get_absolute_url())
 
-        part_number = request.POST.get("part_number", "").strip()
-        description = request.POST.get("description", "").strip()
-        unit_price = request.POST.get("unit_price") or 0
 
-        if inventory_part:
-            part_number = part_number or inventory_part.part_number
-            description = description or inventory_part.description
-            unit_price = unit_price or inventory_part.default_price
-            InventoryPart.objects.filter(pk=inventory_part.pk).update(
-                quantity_on_hand=F("quantity_on_hand") - int(float(quantity))
-            )
+def _take_from_stock(line, count):
+    """Takes whole parts from stock for a part line; a negative count puts them back."""
+    if count and getattr(line, "inventory_part_id", None):
+        InventoryPart.objects.filter(pk=line.inventory_part_id).update(quantity_on_hand=F("quantity_on_hand") - count)
 
-        PartLine.objects.create(
-            work_order=work_order,
-            inventory_part=inventory_part,
-            part_number=part_number,
-            description=description,
-            quantity=quantity,
-            unit_price=unit_price,
-        )
+
+def _get_line(model_by_kind, kind, **lookup):
+    if kind not in model_by_kind:
+        raise Http404
+    return get_object_or_404(model_by_kind[kind], **lookup)
+
+
+@login_required
+def workorder_line_edit(request, pk, kind, line_pk):
+    work_order = get_object_or_404(WorkOrder, pk=pk)
+    if not _can_touch_work_order(request, work_order):
+        raise PermissionDenied
+    if _lines_locked(request, work_order):
+        return redirect(work_order.get_absolute_url())
+    with transaction.atomic():
+        line = _get_line({"labor": LaborLine, "part": PartLine}, kind, pk=line_pk, work_order=work_order)
+        taken = int(line.quantity) if kind == "part" else 0  # read before the form changes the line
+        form_class = {"labor": LaborLineForm, "part": EditPartLineForm}[kind]
+        form = form_class(request.POST or None, instance=line)
+        if request.method == "POST" and form.is_valid():
+            form.save()
+            if kind == "part":
+                _take_from_stock(line, int(line.quantity) - taken)
+            return redirect(work_order.get_absolute_url())
+    return render(request, "shop/line_form.html", {"form": form, "kind": kind, "parent": work_order})
+
+
+@login_required
+def workorder_line_delete(request, pk, kind, line_pk):
+    work_order = get_object_or_404(WorkOrder, pk=pk)
+    if not _can_touch_work_order(request, work_order):
+        raise PermissionDenied
+    if request.method == "POST" and not _lines_locked(request, work_order):
+        with transaction.atomic():
+            line = _get_line({"labor": LaborLine, "part": PartLine}, kind, pk=line_pk, work_order=work_order)
+            deleted, _ = type(line).objects.filter(pk=line.pk).delete()
+            if deleted and kind == "part":  # a second click at the same moment must not return it twice
+                _take_from_stock(line, -int(line.quantity))
     return redirect(work_order.get_absolute_url())
 
 
@@ -390,30 +440,49 @@ def estimate_detail(request, pk):
     return render(request, "shop/estimate_detail.html", {"estimate": estimate})
 
 
+def _estimate_locked(request, estimate):
+    if estimate.lines_locked:
+        messages.error(request, "This estimate is approved or converted, so its lines are locked.")
+    return estimate.lines_locked
+
+
 @staff_required
 def estimate_add_labor(request, pk):
     estimate = get_object_or_404(Estimate, pk=pk)
-    if request.method == "POST":
-        EstimateLaborLine.objects.create(
-            estimate=estimate,
-            description=request.POST.get("description", "").strip(),
-            hours=request.POST.get("hours") or 0,
-            rate=request.POST.get("rate") or 0,
-        )
+    if request.method == "POST" and not _estimate_locked(request, estimate):
+        _add_line(request, EstimateLaborLineForm(request.POST, instance=EstimateLaborLine(estimate=estimate)))
     return redirect(estimate.get_absolute_url())
 
 
 @staff_required
 def estimate_add_part(request, pk):
     estimate = get_object_or_404(Estimate, pk=pk)
-    if request.method == "POST":
-        EstimatePartLine.objects.create(
-            estimate=estimate,
-            part_number=request.POST.get("part_number", "").strip(),
-            description=request.POST.get("description", "").strip(),
-            quantity=request.POST.get("quantity") or 1,
-            unit_price=request.POST.get("unit_price") or 0,
-        )
+    if request.method == "POST" and not _estimate_locked(request, estimate):
+        _add_line(request, EstimatePartLineForm(request.POST, instance=EstimatePartLine(estimate=estimate)))
+    return redirect(estimate.get_absolute_url())
+
+
+@staff_required
+def estimate_line_edit(request, pk, kind, line_pk):
+    estimate = get_object_or_404(Estimate, pk=pk)
+    if _estimate_locked(request, estimate):
+        return redirect(estimate.get_absolute_url())
+    line = _get_line({"labor": EstimateLaborLine, "part": EstimatePartLine}, kind, pk=line_pk, estimate=estimate)
+    form_class = {"labor": EstimateLaborLineForm, "part": EstimatePartLineForm}[kind]
+    form = form_class(request.POST or None, instance=line)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        return redirect(estimate.get_absolute_url())
+    return render(request, "shop/line_form.html", {"form": form, "kind": kind, "parent": estimate})
+
+
+@staff_required
+def estimate_line_delete(request, pk, kind, line_pk):
+    estimate = get_object_or_404(Estimate, pk=pk)
+    if request.method == "POST" and not _estimate_locked(request, estimate):
+        _get_line(
+            {"labor": EstimateLaborLine, "part": EstimatePartLine}, kind, pk=line_pk, estimate=estimate
+        ).delete()
     return redirect(estimate.get_absolute_url())
 
 
@@ -499,7 +568,7 @@ def appointment_calendar(request):
     day_buckets = []
     for day in days:
         day_buckets.append(
-            {"date": day, "appointments": [a for a in appointments if a.scheduled_at.date() == day]}
+            {"date": day, "appointments": [a for a in appointments if timezone.localtime(a.scheduled_at).date() == day]}
         )
 
     return render(
@@ -747,7 +816,7 @@ def reports_dashboard(request):
 
     completed_orders = WorkOrder.objects.filter(
         status__in=["completed", "invoiced", "closed"], updated_at__gte=since
-    ).prefetch_related("labor_lines", "part_lines", "repair_guides")
+    ).select_related("customer", "invoice").prefetch_related("labor_lines", "part_lines", "repair_guides")
 
     total_revenue = sum((wo.grand_total for wo in completed_orders), start=0)
     order_count = completed_orders.count()
@@ -790,7 +859,7 @@ def reports_dashboard(request):
             year -= 1
         month_orders = WorkOrder.objects.filter(
             status__in=["completed", "invoiced", "closed"], completed_at__year=year, completed_at__month=month
-        ).prefetch_related("labor_lines", "part_lines")
+        ).select_related("customer", "invoice").prefetch_related("labor_lines", "part_lines")
         revenue_by_month.append(
             {
                 "label": datetime.date(year, month, 1).strftime("%b %Y"),

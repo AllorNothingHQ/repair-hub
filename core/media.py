@@ -1,11 +1,13 @@
 """Serves uploaded files (guide images, wiring diagrams, inspection photos, ALLDATA attachments).
 
 WhiteNoise only serves static files, and the old route existed only when DEBUG was on, so uploads
-returned 404 in the production image. These files are shop and customer data, so they need a login.
-The one exception is an inspection photo shown on a customer's inspection portal (see shop.views).
+returned 404 in the production image. These files are shop and customer data, so they need a staff or technician
+login; a customer login gets a 403. The one exception is an inspection photo shown on a customer's
+inspection portal (see shop.views).
 """
-from django.contrib.auth.decorators import login_required
 from django.views.static import serve
+
+from .decorators import staff_or_technician_required
 
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".gif", ".webp")
 
@@ -19,7 +21,7 @@ def harden(response, name):
     return response
 
 
-@login_required
+@staff_or_technician_required
 def serve_media(request, path):
     from django.conf import settings
 

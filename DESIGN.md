@@ -54,7 +54,7 @@ Plain rows with a thin line between them and a light row on hover. Headings are 
 ## Forms and buttons
 
 - One blue button per panel at most. Every other button is white with a gray border.
-- Labels are above the field. Rows that add a labor or part line use `.line-form`.
+- Labels are above the field. Rows that add a labor or part line use `.line-form`. Edit and Delete at the end of such a row are small white buttons in `.line-actions`.
 - Buttons say what they do: "Add Labor", "Create Invoice".
 
 ## Tags

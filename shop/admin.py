@@ -21,12 +21,25 @@ from .models import (
 )
 
 
-class LaborLineInline(admin.TabularInline):
+class LockedWhenInvoiced:
+    """The lines of a work order with an invoice are read-only."""
+
+    def has_add_permission(self, request, obj=None):
+        return not (obj and obj.is_invoiced) and super().has_add_permission(request, obj)
+
+    def has_change_permission(self, request, obj=None):
+        return not (obj and obj.is_invoiced) and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return not (obj and obj.is_invoiced) and super().has_delete_permission(request, obj)
+
+
+class LaborLineInline(LockedWhenInvoiced, admin.TabularInline):
     model = LaborLine
     extra = 1
 
 
-class PartLineInline(admin.TabularInline):
+class PartLineInline(LockedWhenInvoiced, admin.TabularInline):
     model = PartLine
     extra = 1
 
@@ -83,7 +96,11 @@ class InvoiceAdmin(admin.ModelAdmin):
     list_display = ["invoice_number", "work_order", "issued_date", "paid", "amount_paid", "balance_due"]
     list_filter = ["paid"]
     search_fields = ["invoice_number"]
+    readonly_fields = ["labor_total", "parts_total", "tax_exempt", "tax_rate_percent", "tax_total", "total"]
     inlines = [PaymentRecordInline]
+
+    def get_readonly_fields(self, request, obj=None):
+        return self.readonly_fields + (["work_order"] if obj else [])
 
 
 @admin.register(Estimate)

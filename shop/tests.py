@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.core import mail
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -329,6 +329,24 @@ class AppointmentTests(TestCase):
         self.assertEqual(resp.status_code, 302)
         self.assertEqual(Appointment.objects.count(), 1)
         self.assertEqual(Appointment.objects.get().reason, "Brake inspection")
+
+    @override_settings(TIME_ZONE="America/Chicago")
+    def test_calendar_shows_evening_appointments_on_the_local_day(self):
+        timezone.activate("America/Chicago")
+        self.addCleanup(timezone.deactivate)
+        today = timezone.localdate()
+        monday = today - datetime.timedelta(days=today.weekday())
+        for offset in (2, 6):  # Wednesday, and Sunday at the end of the week
+            day = monday + datetime.timedelta(days=offset)
+            Appointment.objects.create(
+                customer=self.customer,
+                scheduled_at=timezone.make_aware(datetime.datetime.combine(day, datetime.time(20, 0))),
+                reason="Evening",
+            )
+        resp = self.client.get(reverse("shop:appointment_calendar"))
+        self.assertEqual(
+            [len(bucket["appointments"]) for bucket in resp.context["day_buckets"]], [0, 0, 1, 0, 0, 0, 1]
+        )
 
     def test_invalid_datetime_shows_error(self):
         resp = self.client.post(

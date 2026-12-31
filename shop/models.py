@@ -1,10 +1,15 @@
 import datetime
 import uuid
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import models
 from django.urls import reverse
 from django.utils import timezone
+
+
+def to_cents(amount: Decimal) -> Decimal:
+    """Rounds half up, the same way the pages show an amount."""
+    return Decimal(amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 class ShopSettings(models.Model):
@@ -136,29 +141,50 @@ class WorkOrder(models.Model):
         return reverse("shop:customer_portal", args=[self.access_token])
 
     @property
+    def is_invoiced(self) -> bool:
+        """An invoiced work order has locked lines and shows the amounts stored on the invoice."""
+        return hasattr(self, "invoice")
+
+    def current_totals(self) -> dict:
+        """The amounts from today's lines, tax rate and tax-exempt flag, in the field names of Invoice."""
+        labor = sum((line.line_total for line in self.labor_lines.all()), Decimal("0.00"))
+        parts = sum((line.line_total for line in self.part_lines.all()), Decimal("0.00"))
+        exempt = self.customer.tax_exempt
+        rate = Decimal("0.00") if exempt else ShopSettings.get_solo().tax_rate_percent
+        tax = to_cents((labor + parts) * rate / Decimal("100"))
+        return {
+            "labor_total": labor,
+            "parts_total": parts,
+            "tax_exempt": exempt,
+            "tax_rate_percent": rate,
+            "tax_total": tax,
+            "total": labor + parts + tax,
+        }
+
+    def _amount(self, name):
+        # Empty only on an invoice restored from a JSON backup that is older than the stored totals.
+        stored = getattr(self.invoice, name) if self.is_invoiced else None
+        return self.current_totals()[name] if stored is None else stored
+
+    @property
     def labor_total(self) -> Decimal:
-        total = Decimal("0.00")
-        for line in self.labor_lines.all():
-            total += line.hours * line.rate
-        return total
+        return self._amount("labor_total")
 
     @property
     def parts_total(self) -> Decimal:
-        total = Decimal("0.00")
-        for line in self.part_lines.all():
-            total += line.quantity * line.unit_price
-        return total
+        return self._amount("parts_total")
 
     @property
     def tax_total(self) -> Decimal:
-        if self.customer.tax_exempt:
-            return Decimal("0.00")
-        rate = ShopSettings.get_solo().tax_rate_percent
-        return (self.labor_total + self.parts_total) * rate / Decimal("100")
+        return self._amount("tax_total")
 
     @property
     def grand_total(self) -> Decimal:
-        return self.labor_total + self.parts_total + self.tax_total
+        return self._amount("total")
+
+    @property
+    def is_tax_exempt(self) -> bool:
+        return self._amount("tax_exempt")
 
     @property
     def warranty_expiration_date(self):
@@ -191,7 +217,7 @@ class LaborLine(models.Model):
 
     @property
     def line_total(self) -> Decimal:
-        return self.hours * self.rate
+        return to_cents(self.hours * self.rate)
 
 
 class InventoryPart(models.Model):
@@ -231,7 +257,7 @@ class PartLine(models.Model):
 
     @property
     def line_total(self) -> Decimal:
-        return self.quantity * self.unit_price
+        return to_cents(self.quantity * self.unit_price)
 
 
 class Estimate(models.Model):
@@ -271,6 +297,11 @@ class Estimate(models.Model):
         return reverse("shop:estimate_portal", args=[self.access_token])
 
     @property
+    def lines_locked(self) -> bool:
+        """The customer approved these lines, or they became a work order, so they no longer change."""
+        return self.status in ("approved", "converted")
+
+    @property
     def labor_total(self) -> Decimal:
         return sum((line.line_total for line in self.labor_lines.all()), Decimal("0.00"))
 
@@ -283,7 +314,7 @@ class Estimate(models.Model):
         if self.customer.tax_exempt:
             return Decimal("0.00")
         rate = ShopSettings.get_solo().tax_rate_percent
-        return (self.labor_total + self.parts_total) * rate / Decimal("100")
+        return to_cents((self.labor_total + self.parts_total) * rate / Decimal("100"))
 
     @property
     def grand_total(self) -> Decimal:
@@ -301,7 +332,7 @@ class EstimateLaborLine(models.Model):
 
     @property
     def line_total(self) -> Decimal:
-        return self.hours * self.rate
+        return to_cents(self.hours * self.rate)
 
 
 class EstimatePartLine(models.Model):
@@ -316,7 +347,7 @@ class EstimatePartLine(models.Model):
 
     @property
     def line_total(self) -> Decimal:
-        return self.quantity * self.unit_price
+        return to_cents(self.quantity * self.unit_price)
 
 
 class Appointment(models.Model):
@@ -360,8 +391,22 @@ class Invoice(models.Model):
     paid_date = models.DateField(null=True, blank=True)
     notes = models.TextField(blank=True)
 
+    # The amounts as issued. They are set once, in save(), and nothing changes them afterwards.
+    labor_total = models.DecimalField(max_digits=12, decimal_places=2, null=True, editable=False)
+    parts_total = models.DecimalField(max_digits=12, decimal_places=2, null=True, editable=False)
+    tax_exempt = models.BooleanField(null=True, editable=False)
+    tax_rate_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, editable=False)
+    tax_total = models.DecimalField(max_digits=12, decimal_places=2, null=True, editable=False)
+    total = models.DecimalField(max_digits=12, decimal_places=2, null=True, editable=False)
+
     def __str__(self):
         return self.invoice_number
+
+    def save(self, *args, **kwargs):
+        if self._state.adding and self.total is None:
+            for name, value in self.work_order.current_totals().items():
+                setattr(self, name, value)
+        super().save(*args, **kwargs)
 
     @property
     def amount_paid(self) -> Decimal:
