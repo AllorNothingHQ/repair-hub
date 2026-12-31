@@ -80,3 +80,20 @@ class LineInputTests(LineTestCase):
     def test_a_discount_line_is_still_possible(self):
         self.post("workorder_add_part", self.wo.pk, description="Coupon", quantity="1", unit_price="-10")
         self.assertEqual(self.wo.part_lines.get().unit_price, Decimal("-10"))
+
+
+class StockTests(LineTestCase):
+    def test_part_of_a_stocked_part_is_refused(self):
+        for quantity in ("0.5", "1.5"):
+            resp = self.post("workorder_add_part", self.wo.pk, inventory_part=self.part.pk, quantity=quantity)
+            self.assertContains(resp, "whole number")
+        self.assertEqual(self.wo.part_lines.count(), 0)
+        self.assertEqual(self.stock(), 5)
+
+    def test_whole_number_is_taken_from_stock(self):
+        self.post("workorder_add_part", self.wo.pk, inventory_part=self.part.pk, quantity="2.00")
+        self.assertEqual(self.stock(), 3)
+
+    def test_part_typed_by_hand_can_have_a_fraction(self):
+        self.post("workorder_add_part", self.wo.pk, description="Oil, quart", quantity="4.5", unit_price="8")
+        self.assertEqual(self.wo.part_lines.get().quantity, Decimal("4.5"))

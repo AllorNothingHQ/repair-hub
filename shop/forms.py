@@ -53,6 +53,13 @@ class PartLineForm(LineForm):
         labels = {"part_number": "Part #", "quantity": "Qty"}
 
 
+def check_stock_quantity(form):
+    """The stock is counted in whole parts."""
+    quantity = form.cleaned_data.get("quantity")
+    if quantity is not None and quantity % 1:
+        form.add_error("quantity", "A part from the inventory needs a whole number.")
+
+
 class EstimatePartLineForm(PartLineForm):
     class Meta(PartLineForm.Meta):
         model = EstimatePartLine
@@ -71,6 +78,7 @@ class NewPartLineForm(PartLineForm):
     def clean(self):
         stocked = self.cleaned_data.get("inventory_part")
         if stocked:
+            check_stock_quantity(self)
             self.cleaned_data["part_number"] = self.cleaned_data.get("part_number") or stocked.part_number
             self.cleaned_data["description"] = self.cleaned_data.get("description") or stocked.description
             if "unit_price" in self.cleaned_data and self.cleaned_data["unit_price"] is None:
