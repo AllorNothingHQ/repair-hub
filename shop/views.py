@@ -49,6 +49,14 @@ def _can_touch_work_order(request, work_order):
     return tech is not None and work_order.assigned_technician_id == tech.pk
 
 
+def _lines_locked(request, work_order):
+    """The lines of an issued invoice do not change. To correct one, delete the invoice in the admin and issue it again."""
+    if work_order.is_invoiced:
+        messages.error(request, "This work order has an invoice, so its lines are locked.")
+        return True
+    return False
+
+
 @staff_required
 def customer_list(request):
     query = request.GET.get("q", "").strip()
@@ -176,7 +184,7 @@ def workorder_list(request):
         .exclude(status="converted")[:300]
     )
     work_orders = (
-        WorkOrder.objects.select_related("customer", "vehicle", "assigned_technician")
+        WorkOrder.objects.select_related("customer", "vehicle", "assigned_technician", "invoice")
         .prefetch_related("labor_lines", "part_lines")
         .exclude(status="closed")[:300]
     )
@@ -204,7 +212,7 @@ def workorder_list(request):
 @login_required
 def workorder_detail(request, pk):
     work_order = get_object_or_404(
-        WorkOrder.objects.select_related("customer", "vehicle", "assigned_technician").prefetch_related(
+        WorkOrder.objects.select_related("customer", "vehicle", "assigned_technician", "invoice").prefetch_related(
             "labor_lines", "part_lines", "repair_guides", "inspections", "time_entries"
         ),
         pk=pk,
@@ -251,6 +259,8 @@ def workorder_add_labor(request, pk):
     if not _can_touch_work_order(request, work_order):
         raise PermissionDenied
     if request.method == "POST":
+        if _lines_locked(request, work_order):
+            return redirect(work_order.get_absolute_url())
         LaborLine.objects.create(
             work_order=work_order,
             description=request.POST.get("description", "").strip(),
@@ -266,6 +276,8 @@ def workorder_add_part(request, pk):
     if not _can_touch_work_order(request, work_order):
         raise PermissionDenied
     if request.method == "POST":
+        if _lines_locked(request, work_order):
+            return redirect(work_order.get_absolute_url())
         inventory_id = request.POST.get("inventory_part")
         inventory_part = InventoryPart.objects.filter(pk=inventory_id).first() if inventory_id else None
         quantity = request.POST.get("quantity") or 1
@@ -747,7 +759,7 @@ def reports_dashboard(request):
 
     completed_orders = WorkOrder.objects.filter(
         status__in=["completed", "invoiced", "closed"], updated_at__gte=since
-    ).prefetch_related("labor_lines", "part_lines", "repair_guides")
+    ).select_related("customer", "invoice").prefetch_related("labor_lines", "part_lines", "repair_guides")
 
     total_revenue = sum((wo.grand_total for wo in completed_orders), start=0)
     order_count = completed_orders.count()
@@ -790,7 +802,7 @@ def reports_dashboard(request):
             year -= 1
         month_orders = WorkOrder.objects.filter(
             status__in=["completed", "invoiced", "closed"], completed_at__year=year, completed_at__month=month
-        ).prefetch_related("labor_lines", "part_lines")
+        ).select_related("customer", "invoice").prefetch_related("labor_lines", "part_lines")
         revenue_by_month.append(
             {
                 "label": datetime.date(year, month, 1).strftime("%b %Y"),

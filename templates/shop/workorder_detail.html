@@ -23,6 +23,7 @@
     {% endfor %}
   </table>
   {% endif %}
+  {% if not work_order.is_invoiced %}
   <form method="post" action="{% url 'shop:workorder_add_labor' work_order.pk %}" class="line-form">
     {% csrf_token %}
     <div style="flex:2;"><label>Description</label><input type="text" name="description" required></div>
@@ -30,6 +31,7 @@
     <div style="flex:1;"><label>Rate ($/hr)</label><input type="number" step="0.01" name="rate" required></div>
     <button class="btn secondary" type="submit">Add Labor</button>
   </form>
+  {% endif %}
 </div>
 
 <div class="section-title">Parts</div>
@@ -42,6 +44,7 @@
     {% endfor %}
   </table>
   {% endif %}
+  {% if not work_order.is_invoiced %}
   <form method="post" action="{% url 'shop:workorder_add_part' work_order.pk %}" id="add-part-form" class="line-form">
     {% csrf_token %}
     <div style="flex:2;">
@@ -56,8 +59,12 @@
     <div style="flex:1;"><label>Unit Price</label><input type="number" step="0.01" name="unit_price" id="inv-unit-price" required></div>
     <button class="btn secondary" type="submit">Add Part</button>
   </form>
+  {% else %}
+  <p class="muted">This work order has an invoice, so its lines are locked.</p>
+  {% endif %}
 </div>
 
+{% if not work_order.is_invoiced %}
 <script>
 fetch('{% url "shop:inventory_parts_json" %}').then(r => r.json()).then(data => {
   const sel = document.getElementById('inv-part-select');
@@ -80,12 +87,13 @@ document.getElementById('inv-part-select').addEventListener('change', function (
   document.getElementById('inv-unit-price').value = opt.dataset.unitPrice || '';
 });
 </script>
+{% endif %}
 
 <div class="card total-card">
   <dl>
     <dt>Labor</dt><dd>${{ work_order.labor_total|floatformat:2 }}</dd>
     <dt>Parts</dt><dd>${{ work_order.parts_total|floatformat:2 }}</dd>
-    <dt>Tax{% if work_order.customer.tax_exempt %} (tax-exempt){% endif %}</dt><dd>${{ work_order.tax_total|floatformat:2 }}</dd>
+    <dt>Tax{% if work_order.is_tax_exempt %} (tax-exempt){% endif %}</dt><dd>${{ work_order.tax_total|floatformat:2 }}</dd>
     <dt class="grand">Total</dt><dd class="grand">${{ work_order.grand_total|floatformat:2 }}</dd>
   </dl>
 </div>
