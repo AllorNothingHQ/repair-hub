@@ -37,6 +37,7 @@ from .models import (
     TimeEntry,
     WorkOrder,
 )
+from .forms import EstimateLaborLineForm, EstimatePartLineForm, LaborLineForm, NewPartLineForm
 from .ics import build_appointments_ics
 from .notifications import notify_appointment_created, notify_estimate_sent, notify_invoice_created
 from .utils import log_activity
@@ -55,6 +56,14 @@ def _lines_locked(request, work_order):
         messages.error(request, "This work order has an invoice, so its lines are locked.")
         return True
     return False
+
+
+def _add_line(request, form):
+    """Saves a new line, or says what is wrong with it."""
+    if form.is_valid():
+        return form.save()
+    messages.error(request, f"The line was not added. {form.error_text()}")
+    return None
 
 
 @staff_required
@@ -261,12 +270,7 @@ def workorder_add_labor(request, pk):
     if request.method == "POST":
         if _lines_locked(request, work_order):
             return redirect(work_order.get_absolute_url())
-        LaborLine.objects.create(
-            work_order=work_order,
-            description=request.POST.get("description", "").strip(),
-            hours=request.POST.get("hours") or 0,
-            rate=request.POST.get("rate") or 0,
-        )
+        _add_line(request, LaborLineForm(request.POST, instance=LaborLine(work_order=work_order)))
     return redirect(work_order.get_absolute_url())
 
 
@@ -278,30 +282,11 @@ def workorder_add_part(request, pk):
     if request.method == "POST":
         if _lines_locked(request, work_order):
             return redirect(work_order.get_absolute_url())
-        inventory_id = request.POST.get("inventory_part")
-        inventory_part = InventoryPart.objects.filter(pk=inventory_id).first() if inventory_id else None
-        quantity = request.POST.get("quantity") or 1
-
-        part_number = request.POST.get("part_number", "").strip()
-        description = request.POST.get("description", "").strip()
-        unit_price = request.POST.get("unit_price") or 0
-
-        if inventory_part:
-            part_number = part_number or inventory_part.part_number
-            description = description or inventory_part.description
-            unit_price = unit_price or inventory_part.default_price
-            InventoryPart.objects.filter(pk=inventory_part.pk).update(
-                quantity_on_hand=F("quantity_on_hand") - int(float(quantity))
+        line = _add_line(request, NewPartLineForm(request.POST, instance=PartLine(work_order=work_order)))
+        if line and line.inventory_part_id:
+            InventoryPart.objects.filter(pk=line.inventory_part_id).update(
+                quantity_on_hand=F("quantity_on_hand") - int(line.quantity)
             )
-
-        PartLine.objects.create(
-            work_order=work_order,
-            inventory_part=inventory_part,
-            part_number=part_number,
-            description=description,
-            quantity=quantity,
-            unit_price=unit_price,
-        )
     return redirect(work_order.get_absolute_url())
 
 
@@ -406,12 +391,7 @@ def estimate_detail(request, pk):
 def estimate_add_labor(request, pk):
     estimate = get_object_or_404(Estimate, pk=pk)
     if request.method == "POST":
-        EstimateLaborLine.objects.create(
-            estimate=estimate,
-            description=request.POST.get("description", "").strip(),
-            hours=request.POST.get("hours") or 0,
-            rate=request.POST.get("rate") or 0,
-        )
+        _add_line(request, EstimateLaborLineForm(request.POST, instance=EstimateLaborLine(estimate=estimate)))
     return redirect(estimate.get_absolute_url())
 
 
@@ -419,13 +399,7 @@ def estimate_add_labor(request, pk):
 def estimate_add_part(request, pk):
     estimate = get_object_or_404(Estimate, pk=pk)
     if request.method == "POST":
-        EstimatePartLine.objects.create(
-            estimate=estimate,
-            part_number=request.POST.get("part_number", "").strip(),
-            description=request.POST.get("description", "").strip(),
-            quantity=request.POST.get("quantity") or 1,
-            unit_price=request.POST.get("unit_price") or 0,
-        )
+        _add_line(request, EstimatePartLineForm(request.POST, instance=EstimatePartLine(estimate=estimate)))
     return redirect(estimate.get_absolute_url())
 
 
