@@ -9,7 +9,7 @@ from django.utils import timezone
 
 def to_cents(amount: Decimal) -> Decimal:
     """Rounds half up, the same way the pages show an amount."""
-    return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return Decimal(amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 class ShopSettings(models.Model):
@@ -151,7 +151,7 @@ class WorkOrder(models.Model):
         parts = sum((line.line_total for line in self.part_lines.all()), Decimal("0.00"))
         exempt = self.customer.tax_exempt
         rate = Decimal("0.00") if exempt else ShopSettings.get_solo().tax_rate_percent
-        tax = (labor + parts) * rate / Decimal("100")
+        tax = to_cents((labor + parts) * rate / Decimal("100"))
         return {
             "labor_total": labor,
             "parts_total": parts,
@@ -217,7 +217,7 @@ class LaborLine(models.Model):
 
     @property
     def line_total(self) -> Decimal:
-        return self.hours * self.rate
+        return to_cents(self.hours * self.rate)
 
 
 class InventoryPart(models.Model):
@@ -257,7 +257,7 @@ class PartLine(models.Model):
 
     @property
     def line_total(self) -> Decimal:
-        return self.quantity * self.unit_price
+        return to_cents(self.quantity * self.unit_price)
 
 
 class Estimate(models.Model):
@@ -309,7 +309,7 @@ class Estimate(models.Model):
         if self.customer.tax_exempt:
             return Decimal("0.00")
         rate = ShopSettings.get_solo().tax_rate_percent
-        return (self.labor_total + self.parts_total) * rate / Decimal("100")
+        return to_cents((self.labor_total + self.parts_total) * rate / Decimal("100"))
 
     @property
     def grand_total(self) -> Decimal:
@@ -327,7 +327,7 @@ class EstimateLaborLine(models.Model):
 
     @property
     def line_total(self) -> Decimal:
-        return self.hours * self.rate
+        return to_cents(self.hours * self.rate)
 
 
 class EstimatePartLine(models.Model):
@@ -342,7 +342,7 @@ class EstimatePartLine(models.Model):
 
     @property
     def line_total(self) -> Decimal:
-        return self.quantity * self.unit_price
+        return to_cents(self.quantity * self.unit_price)
 
 
 class Appointment(models.Model):
@@ -400,7 +400,7 @@ class Invoice(models.Model):
     def save(self, *args, **kwargs):
         if self._state.adding and self.total is None:
             for name, value in self.work_order.current_totals().items():
-                setattr(self, name, to_cents(value) if isinstance(value, Decimal) else value)
+                setattr(self, name, value)
         super().save(*args, **kwargs)
 
     @property
