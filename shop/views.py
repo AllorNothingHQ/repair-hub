@@ -58,7 +58,8 @@ def _can_touch_work_order(request, work_order):
 
 
 def _lines_locked(request, work_order):
-    """The lines of an issued invoice do not change. To correct one, delete the invoice in the admin and issue it again."""
+    """The lines of an issued invoice do not change. To correct one, delete the invoice in the admin and issue it
+    again; that also deletes its recorded payments, so write them down first."""
     if work_order.is_invoiced:
         messages.error(request, "This work order has an invoice, so its lines are locked.")
         return True
@@ -439,10 +440,16 @@ def estimate_detail(request, pk):
     return render(request, "shop/estimate_detail.html", {"estimate": estimate})
 
 
+def _estimate_locked(request, estimate):
+    if estimate.lines_locked:
+        messages.error(request, "This estimate is approved or converted, so its lines are locked.")
+    return estimate.lines_locked
+
+
 @staff_required
 def estimate_add_labor(request, pk):
     estimate = get_object_or_404(Estimate, pk=pk)
-    if request.method == "POST":
+    if request.method == "POST" and not _estimate_locked(request, estimate):
         _add_line(request, EstimateLaborLineForm(request.POST, instance=EstimateLaborLine(estimate=estimate)))
     return redirect(estimate.get_absolute_url())
 
@@ -450,15 +457,9 @@ def estimate_add_labor(request, pk):
 @staff_required
 def estimate_add_part(request, pk):
     estimate = get_object_or_404(Estimate, pk=pk)
-    if request.method == "POST":
+    if request.method == "POST" and not _estimate_locked(request, estimate):
         _add_line(request, EstimatePartLineForm(request.POST, instance=EstimatePartLine(estimate=estimate)))
     return redirect(estimate.get_absolute_url())
-
-
-def _estimate_locked(request, estimate):
-    if estimate.lines_locked:
-        messages.error(request, "The customer approved this estimate, so its lines are locked.")
-    return estimate.lines_locked
 
 
 @staff_required

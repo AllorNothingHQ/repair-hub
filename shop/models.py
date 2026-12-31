@@ -298,7 +298,7 @@ class Estimate(models.Model):
 
     @property
     def lines_locked(self) -> bool:
-        """The customer approved these lines, so they are no longer edited or deleted."""
+        """The customer approved these lines, or they became a work order, so they no longer change."""
         return self.status in ("approved", "converted")
 
     @property

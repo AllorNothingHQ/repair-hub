@@ -205,6 +205,12 @@ class LineEditAndDeleteTests(LineTestCase):
             self.assertContains(
                 self.post("estimate_line_edit", self.estimate.pk, "part", self.est_part.pk, description="x"), "are locked"
             )
+            self.assertContains(self.post("estimate_add_labor", self.estimate.pk, description="Late", hours="1", rate="1"), "are locked")
+            page = self.post("estimate_add_part", self.estimate.pk, description="Late", quantity="1", unit_price="1")
+            self.assertContains(page, "are locked")
+            self.assertNotContains(page, "Add Labor")
+            self.assertNotContains(page, "Add Part")
+        self.assertEqual(self.estimate.labor_lines.count(), 1)
         self.assertEqual(self.estimate.part_lines.get().description, "Padz")
 
     def test_pages_offer_edit_and_delete(self):
